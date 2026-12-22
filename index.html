@@ -12,7 +12,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="PASS">
-  <link rel="stylesheet" href="style.css?v=20261111_0825">
+  <link rel="stylesheet" href="style.css?v=20261222_1">
 </head>
 <body>
   <!-- 頂部應用程式標題 -->
@@ -44,7 +44,7 @@
         <form id="new-task-form" class="input-form-grid">
           <div class="form-item input-desc">
             <label for="input-task-title">1. 事務說明 *</label>
-            <input type="text" id="input-task-title" placeholder="輸入待辦內容..." required>
+            <input type="text" id="input-task-title" maxlength="200" placeholder="輸入待辦內容..." required>
           </div>
 
           <div class="form-item input-date">
@@ -258,7 +258,7 @@
           </div>
         </div>
         <form id="shopping-form" class="inline-input-form">
-          <input type="text" id="shopping-input" placeholder="輸入購買品項..." required>
+          <input type="text" id="shopping-input" maxlength="100" placeholder="輸入購買品項..." required>
           <button type="submit" class="btn btn-sm btn-primary">新增</button>
         </form>
         <ul id="shopping-list" class="check-list"></ul>
@@ -271,7 +271,7 @@
           <span class="count-badge" id="notes-count">0</span>
         </div>
         <form id="note-form" class="note-input-form">
-          <textarea id="note-input" rows="2" placeholder="記下隨機靈感、連結、電話... (Enter換行)" required></textarea>
+          <textarea id="note-input" maxlength="2000" rows="2" placeholder="記下隨機靈感、連結、電話... (Enter換行)" required></textarea>
           <button type="submit" class="btn btn-sm btn-primary">+ 新增便貼</button>
         </form>
         <div id="notes-container" class="notes-grid"></div>
@@ -329,7 +329,7 @@
           </div>
 
           <div class="acc-form-row">
-            <input type="number" id="acc-amount" placeholder="金額 * (必填)" min="1" step="any" required>
+            <input type="number" id="acc-amount" placeholder="金額 * (必填)" min="1" max="999999999" step="any" required>
             <input type="date" id="acc-date" required>
           </div>
 
@@ -337,7 +337,7 @@
             <select id="acc-category">
               <!-- 動態載入支出/收入類別 -->
             </select>
-            <input type="text" id="acc-title" placeholder="項目名稱 (非必選)">
+            <input type="text" id="acc-title" maxlength="100" placeholder="項目名稱 (非必選)">
           </div>
 
           <button type="submit" class="btn btn-sm btn-primary btn-block">+ 記錄此筆收支</button>
@@ -382,7 +382,7 @@
         <section class="instruction-section">
           <h4>🔐 1. 專屬安全同步金鑰（跨裝置即時連線）</h4>
           <ul>
-            <li><strong>免註冊帳號、極致隱私</strong>：本系統不收集個人帳號或電子郵件，僅以您自訂的<strong>專屬同步金鑰</strong>進行資料加密與即時傳輸。</li>
+            <li><strong>免註冊帳號</strong>：本系統不收集個人帳號或電子郵件，僅以您自訂的<strong>專屬同步金鑰</strong>進行即時同步（以 HTTPS 傳輸，並非端對端加密，請勿存放高度敏感資料）。</li>
             <li><strong>高強度安全防護</strong>：為杜絕他人隨機猜測，金鑰<strong>長度需達 8 碼以上，且必須包含英文字母與數字</strong>（允許特殊符號，不能含有空格或中文）。亦可點擊「🎲 隨機產生」一秒取得安全金鑰。</li>
             <li><strong>跨平台即時同步</strong>：在您的其他裝置（iPhone、iPad、Android 手機、筆電或公司電腦）打開本系統並輸入<strong>相同金鑰</strong>，所有待辦、購物清單、便簽與記帳紀錄將全自動即時同步！</li>
           </ul>
@@ -444,7 +444,7 @@
         <div class="form-item">
           <label for="input-custom-sync-key">專屬金鑰 (需符合安全標準)：</label>
           <div class="key-input-wrapper">
-            <input type="text" id="input-custom-sync-key" placeholder="例如：Pass8899#Key" class="input-full" autocomplete="off">
+            <input type="text" id="input-custom-sync-key" maxlength="128" placeholder="例如：Pass8899#Key" class="input-full" autocomplete="off">
             <button type="button" id="btn-generate-safe-key" class="btn btn-xs btn-secondary" title="隨機產生高強度金鑰">🎲 隨機產生</button>
           </div>
         </div>
@@ -453,7 +453,7 @@
         <div class="key-requirements-box">
           <div class="req-item" id="req-len"><span>⚪</span> 至少 8 個字元</div>
           <div class="req-item" id="req-char"><span>⚪</span> 包含英文字母與數字 (允許特殊符號)</div>
-          <div class="req-item" id="req-nospace"><span>⚪</span> 不能包含空白鍵或中文字元</div>
+          <div class="req-item" id="req-nospace"><span>⚪</span> 不能包含空白鍵、中文字元或「/」</div>
         </div>
 
         <div id="key-validation-message" class="key-status-msg"></div>
@@ -471,11 +471,11 @@
   <!-- Firebase SDK (Compat 版，相容純前端無打包工具架構) -->
   <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore-compat.js"></script>
-  <script src="app.js?v=20261111_1030"></script>
+  <script src="app.js?v=20261222_1"></script>
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js?v=20261111_0825').then(reg => {
+        navigator.serviceWorker.register('./sw.js?v=20261222_1').then(reg => {
           reg.onupdatefound = () => {
             const installingWorker = reg.installing;
             installingWorker.onstatechange = () => {

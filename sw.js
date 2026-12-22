@@ -1,4 +1,4 @@
-const CACHE_NAME = 'matrix-app-v11-restore-sync';
+const CACHE_NAME = 'matrix-app-v12-security';
 const ASSETS = [
   './',
   './index.html',
@@ -23,7 +23,8 @@ self.addEventListener('activate', (e) => {
     caches.keys().then((keys) => {
       return Promise.all(
         keys.map((key) => {
-          if (key !== CACHE_NAME) {
+          // 只清除本 App 的舊快取，不動同網域其他專案
+          if (key.startsWith('matrix-app-') && key !== CACHE_NAME) {
             return caches.delete(key);
           }
         })
