@@ -70,29 +70,70 @@ const ACCOUNTING_CATEGORIES = {
   ]
 };
 
+// === 資料清洗：本機與雲端資料一律視為不可信任 ===
+const DATA_FIELDS = {
+  tasks: ['id', 'title', 'dueDate', 'importance', 'reminderTime', 'syncType', 'gcalEventId'],
+  shoppingList: ['id', 'name'],
+  completedTasks: ['id', 'title', 'importance', 'originalDueDate', 'reminderTime', 'syncType', 'completedAt', 'gcalEventId'],
+  notes: ['id', 'content', 'createdAt'],
+  accountingRecords: ['id', 'type', 'category', 'title', 'date']
+};
+
+// 丟棄非物件的項目、文字欄位強制轉字串、金額強制轉數字
+function sanitizeList(name, list) {
+  return list.filter(item => item && typeof item === 'object').map(item => {
+    const clean = { ...item };
+    DATA_FIELDS[name].forEach(field => {
+      if (clean[field] != null) clean[field] = String(clean[field]);
+    });
+    clean.id = clean.id || '';
+    if (name === 'shoppingList') clean.done = Boolean(clean.done);
+    if (name === 'accountingRecords') {
+      clean.type = clean.type === 'income' ? 'income' : 'expense';
+      const amount = Number(clean.amount);
+      clean.amount = Number.isFinite(amount) ? amount : 0;
+    }
+    return clean;
+  });
+}
+
+// 讀取本機清單；內容損壞時另存備份，避免整頁無法啟動
+function loadList(storageKey, name, fallback) {
+  const raw = localStorage.getItem(storageKey);
+  if (raw === null) return fallback;
+  try {
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) return sanitizeList(name, parsed);
+  } catch (e) {
+    console.warn(`本機資料損壞: ${storageKey}`, e);
+  }
+  localStorage.setItem(`${storageKey}_corrupt`, raw);
+  return [];
+}
+
 // 狀態管理物件
 const state = {
   syncKey: localStorage.getItem('matrix_sync_key') || '',
   urgentDaysThreshold: parseInt(localStorage.getItem('matrix_urgent_days') || '3', 10),
-  tasks: JSON.parse(localStorage.getItem('matrix_tasks_v2')) || [
+  tasks: loadList('matrix_tasks_v2', 'tasks', [
     { id: '1', title: '完成專案期末審查報告', dueDate: getTodayDateString(), importance: 'important' },
     { id: '2', title: '研讀系統架構設計書籍', dueDate: addDays(getTodayDateString(), 14), importance: 'important' },
     { id: '3', title: '廠商催促確認急件單據', dueDate: addDays(getTodayDateString(), 1), importance: 'not_important' },
     { id: '4', title: '整理電腦暫存過期文檔', dueDate: addDays(getTodayDateString(), 20), importance: 'not_important' }
-  ],
-  shoppingList: JSON.parse(localStorage.getItem('matrix_shopping_v2')) || [
+  ]),
+  shoppingList: loadList('matrix_shopping_v2', 'shoppingList', [
     { id: 's1', name: '全脂鮮奶 2 瓶', done: false },
     { id: 's2', name: 'A4 列印紙一包', done: true }
-  ],
-  completedTasks: JSON.parse(localStorage.getItem('matrix_completed_v2')) || [
+  ]),
+  completedTasks: loadList('matrix_completed_v2', 'completedTasks', [
     { id: 'c1', title: '繳納本月水電帳單', completedAt: getTodayDateString(), importance: 'important', originalDueDate: getTodayDateString() }
-  ],
-  notes: JSON.parse(localStorage.getItem('matrix_notes_v2')) || [
+  ]),
+  notes: loadList('matrix_notes_v2', 'notes', [
     { id: 'n1', content: '記得詢問會計發票作廢流程', createdAt: getTodayDateString() }
-  ],
-  accountingRecords: JSON.parse(localStorage.getItem('matrix_accounting_v2')) || [
+  ]),
+  accountingRecords: loadList('matrix_accounting_v2', 'accountingRecords', [
     { id: 'a1', type: 'expense', amount: 120, category: '午餐', title: '排骨便當', date: getTodayDateString() }
-  ],
+  ]),
   accMonthFilter: getCurrentMonthString(),
   accSelectedDate: null,
   selectedTaskIds: new Set(),
@@ -145,6 +186,8 @@ function persistState() {
       updatedAt: firebase.firestore.FieldValue.serverTimestamp()
     }).catch(err => {
       console.error('雲端同步失敗:', err);
+      document.getElementById('sync-status-dot').classList.remove('connected');
+      document.getElementById('sync-status-text').textContent = '同步失敗';
     });
   }
 }
@@ -165,7 +208,7 @@ function bindCloudSync() {
     return;
   }
 
-  syncStatusText.textContent = `同步中: ${state.syncKey}`;
+  syncStatusText.textContent = '雲端同步中';
   syncStatusDot.classList.add('connected');
 
   // 即時監聽 Firestore 文檔變化
@@ -175,11 +218,11 @@ function bindCloudSync() {
         const data = doc.data();
         isRemoteUpdating = true;
 
-        if (Array.isArray(data.tasks)) state.tasks = data.tasks;
-        if (Array.isArray(data.shoppingList)) state.shoppingList = data.shoppingList;
-        if (Array.isArray(data.completedTasks)) state.completedTasks = data.completedTasks;
-        if (Array.isArray(data.notes)) state.notes = data.notes;
-        if (Array.isArray(data.accountingRecords)) state.accountingRecords = data.accountingRecords;
+        if (Array.isArray(data.tasks)) state.tasks = sanitizeList('tasks', data.tasks);
+        if (Array.isArray(data.shoppingList)) state.shoppingList = sanitizeList('shoppingList', data.shoppingList);
+        if (Array.isArray(data.completedTasks)) state.completedTasks = sanitizeList('completedTasks', data.completedTasks);
+        if (Array.isArray(data.notes)) state.notes = sanitizeList('notes', data.notes);
+        if (Array.isArray(data.accountingRecords)) state.accountingRecords = sanitizeList('accountingRecords', data.accountingRecords);
 
         if (typeof data.urgentDaysThreshold === 'number') {
           state.urgentDaysThreshold = data.urgentDaysThreshold;
@@ -316,7 +359,7 @@ function validateSyncKey(key) {
   const hasDigit = /[0-9]/.test(key);
   const isCharValid = hasLetter && hasDigit;
   // 禁止空白及非 ASCII（例如中文）
-  const hasNoSpaceOrUnicode = !/\s/.test(key) && /^[\x20-\x7E]+$/.test(key);
+  const hasNoSpaceOrUnicode = !/\s/.test(key) && /^[\x20-\x7E]+$/.test(key) && !key.includes('/') && key.length <= 128;
 
   return {
     isLenValid,
@@ -370,21 +413,24 @@ function generateSecureRandomKey() {
   const symbols = '!@#$%^&*';
   const allChars = upper + lower + digits + symbols;
 
-  // 確保四種字元至少各挑選 1 個
-  let result = [
-    upper.charAt(Math.floor(Math.random() * upper.length)),
-    lower.charAt(Math.floor(Math.random() * lower.length)),
-    digits.charAt(Math.floor(Math.random() * digits.length)),
-    symbols.charAt(Math.floor(Math.random() * symbols.length))
-  ];
+  // 使用密碼學安全亂數（捨棄超出整數倍的值，避免分布偏差）
+  const randomInt = (max) => {
+    const buf = new Uint32Array(1);
+    const limit = 0x100000000 - (0x100000000 % max);
+    do { crypto.getRandomValues(buf); } while (buf[0] >= limit);
+    return buf[0] % max;
+  };
+  const pick = (chars) => chars.charAt(randomInt(chars.length));
 
-  // 隨機補滿至 10 個字元
-  for (let i = 4; i < 10; i++) {
-    result.push(allChars.charAt(Math.floor(Math.random() * allChars.length)));
+  // 確保四種字元至少各挑選 1 個，再補滿至 16 個字元
+  const result = [pick(upper), pick(lower), pick(digits), pick(symbols)];
+  while (result.length < 16) result.push(pick(allChars));
+
+  // 洗牌打亂順序 (Fisher-Yates)
+  for (let i = result.length - 1; i > 0; i--) {
+    const j = randomInt(i + 1);
+    [result[i], result[j]] = [result[j], result[i]];
   }
-
-  // 洗牌打亂順序
-  result.sort(() => Math.random() - 0.5);
 
   return `Pass-${result.join('')}`;
 }
@@ -411,17 +457,53 @@ btnGenerateSafeKey.addEventListener('click', () => {
   updateKeyValidationUI(safeKey);
 });
 
-btnSaveSyncKey.addEventListener('click', () => {
+// 綁定前確認雲端是否已有資料；回傳 false 代表使用者取消或無法確認
+async function confirmKeyBinding(key) {
+  if (!db || key === state.syncKey) return true;
+
+  let doc;
+  try {
+    doc = await db.collection('matrix_sync').doc(key).get({ source: 'server' });
+  } catch (err) {
+    console.error('讀取雲端資料失敗:', err);
+    alert('無法讀取雲端資料，尚未綁定金鑰。請確認網路連線後再試。');
+    return false;
+  }
+
+  const hasLocalData = Object.keys(DATA_FIELDS).some(name => state[name].length > 0);
+  if (!doc.exists || !hasLocalData) return true;
+
+  if (confirm('這組金鑰在雲端已有資料。\n\n按「確定」：使用雲端資料，本裝置現有資料會被取代。\n按「取消」：查看其他選項。')) {
+    return true;
+  }
+  if (confirm('要改用本裝置的資料覆蓋雲端嗎？\n\n按「確定」：雲端現有資料會被取代。\n按「取消」：不綁定，兩邊資料都保持不變。')) {
+    if (unsubscribeFirestore) {
+      unsubscribeFirestore();
+      unsubscribeFirestore = null;
+    }
+    state.syncKey = key;
+    persistState();
+    return true;
+  }
+  return false;
+}
+
+btnSaveSyncKey.addEventListener('click', async () => {
   const key = inputCustomSyncKey.value.trim();
   const res = validateSyncKey(key);
   if (!res.isValid) return;
+
+  btnSaveSyncKey.disabled = true;
+  const confirmed = await confirmKeyBinding(key);
+  btnSaveSyncKey.disabled = false;
+  if (!confirmed) return;
 
   state.syncKey = key;
   localStorage.setItem('matrix_sync_key', key);
   bindCloudSync();
   closeSyncKeyModal();
   if (modalInstructions) modalInstructions.style.display = 'none';
-  alert(`✅ 成功綁定高強度金鑰：「${key}」！\n所有輸入此金鑰的裝置將即時跨端同步。`);
+  alert('✅ 成功綁定金鑰！\n所有輸入此金鑰的裝置將即時跨端同步。');
 });
 
 btnClearSyncKey.addEventListener('click', () => {
@@ -529,16 +611,16 @@ function renderMatrix() {
 
     card.innerHTML = `
       <div class="task-left">
-        <input type="checkbox" class="task-checkbox" data-id="${task.id}" ${isChecked ? 'checked' : ''}>
+        <input type="checkbox" class="task-checkbox" data-id="${escapeHtml(task.id)}" ${isChecked ? 'checked' : ''}>
         <div class="task-info">
           <span class="task-title">${escapeHtml(task.title)}</span>
           <div class="task-meta-row">
-            <span class="task-due ${urgent ? 'is-urgent' : ''}">📅 截止：${task.dueDate} ${urgent ? '⚠️ 緊急' : ''}</span>
+            <span class="task-due ${urgent ? 'is-urgent' : ''}">📅 截止：${escapeHtml(task.dueDate)} ${urgent ? '⚠️ 緊急' : ''}</span>
             ${task.reminderTime ? `<span class="task-reminder-badge">⏰ 提醒：${escapeHtml(task.reminderTime)}</span>` : ''}
           </div>
         </div>
       </div>
-      <button class="task-del-btn" data-id="${task.id}" title="直接刪除">🗑️</button>
+      <button class="task-del-btn" data-id="${escapeHtml(task.id)}" title="直接刪除">🗑️</button>
     `;
 
     // 勾選框事件
@@ -554,6 +636,7 @@ function renderMatrix() {
     // 刪除按鈕
     card.querySelector('.task-del-btn').addEventListener('click', async () => {
       if (confirm(`確定要刪除「${task.title}」嗎？`)) {
+        const current = state.tasks.find(t => t.id === task.id) || task;
         state.tasks = state.tasks.filter(t => t.id !== task.id);
         state.selectedTaskIds.delete(task.id);
         persistState();
@@ -561,7 +644,7 @@ function renderMatrix() {
         renderCalendar();
 
         if (state.gcalToken) {
-          await deleteTaskFromGoogleCalendar(task);
+          await deleteTaskFromGoogleCalendar(current);
           fetchGoogleCalendarEvents();
         }
       }
@@ -765,7 +848,7 @@ if (tooltipUrgentDays) {
 urgentDaysInput.addEventListener('input', (e) => {
   const val = parseInt(e.target.value, 10);
   if (!isNaN(val) && val >= 0) {
-    state.urgentDaysThreshold = val;
+    state.urgentDaysThreshold = Math.min(val, 365);
     persistState();
     renderMatrix();
   }
@@ -862,7 +945,7 @@ function renderNotes() {
     card.innerHTML = `
       <div class="note-content">${escapeHtml(note.content)}</div>
       <div class="note-footer">
-        <span>${note.createdAt}</span>
+        <span>${escapeHtml(note.createdAt)}</span>
         <div class="note-actions">
           <button class="btn-convert-task" title="帶入上方事物說明轉換為四象限待辦">➡️ 轉待辦</button>
           <button class="task-del-btn delete-note" title="刪除便貼">🗑️</button>
@@ -872,7 +955,7 @@ function renderNotes() {
 
     // 核心互動：轉為四象限待辦
     card.querySelector('.btn-convert-task').addEventListener('click', () => {
-      inputTaskTitle.value = note.content;
+      inputTaskTitle.value = note.content.slice(0, inputTaskTitle.maxLength);
       inputTaskTitle.focus();
       // 平滑滾動到輸入區
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1176,10 +1259,10 @@ function renderCompletedList() {
 
     li.innerHTML = `
       <div class="item-left">
-        <input type="checkbox" class="restore-checkbox" data-id="${item.id}" ${isChecked ? 'checked' : ''}>
+        <input type="checkbox" class="restore-checkbox" data-id="${escapeHtml(item.id)}" ${isChecked ? 'checked' : ''}>
         <span>${escapeHtml(item.title)}</span>
       </div>
-      <span style="font-size:0.75rem; color:#94a3b8;">${item.completedAt}</span>
+      <span style="font-size:0.75rem; color:#94a3b8;">${escapeHtml(item.completedAt)}</span>
     `;
 
     li.querySelector('.restore-checkbox').addEventListener('change', (e) => {
@@ -1438,8 +1521,8 @@ function renderDayEvents(dateStr) {
       <div class="event-actions">
         ${matchedGcal 
           ? `<span class="badge-synced" title="已同步至 Google">✓ 已同步</span>
-             ${(matchedGcal.htmlLink) ? `<a href="${matchedGcal.htmlLink}" target="_blank" rel="noopener" class="btn-icon-subtle" title="在 Google 日曆開啟">🔗</a>` : ''}`
-          : `<button class="btn-sync-gcal" title="同步新增至 Google 工作" data-task-id="${t.id}">+Google</button>`
+             ${(matchedGcal.htmlLink) ? `<a href="${escapeHtml(matchedGcal.htmlLink)}" target="_blank" rel="noopener" class="btn-icon-subtle" title="在 Google 日曆開啟">🔗</a>` : ''}`
+          : `<button class="btn-sync-gcal" title="同步新增至 Google 工作" data-task-id="${escapeHtml(t.id)}">+Google</button>`
         }
       </div>
     `;
@@ -1474,7 +1557,7 @@ function renderDayEvents(dateStr) {
         <span class="event-time-badge">${timeLabel}</span>
         <span title="${escapeHtml(evt.summary || '未命名行程')}">🗓️ ${escapeHtml(evt.summary || '未命名行程')}</span>
       </div>
-      ${evt.htmlLink ? `<a href="${evt.htmlLink}" target="_blank" rel="noopener" class="btn-icon-subtle" title="在 Google 日曆開啟">🔗</a>` : ''}
+      ${evt.htmlLink ? `<a href="${escapeHtml(evt.htmlLink)}" target="_blank" rel="noopener" class="btn-icon-subtle" title="在 Google 日曆開啟">🔗</a>` : ''}
     `;
     dayEventsListEl.appendChild(li);
   });
@@ -1528,7 +1611,7 @@ function initMobileView() {
 
 function escapeHtml(str) {
   if (!str) return '';
-  return str.replace(/[&<>"']/g, m => ({
+  return String(str).replace(/[&<>"']/g, m => ({
     '&': '&amp;',
     '<': '&lt;',
     '>': '&gt;',
@@ -1541,6 +1624,9 @@ function escapeHtml(str) {
 // === 8. Google Calendar API 整合模組 ===
 // ==========================================
 let gcalTokenClient = null;
+
+// PASS 建立的活動/工作，說明欄都帶有此字串
+const PASS_MARKER = '由個人行政秘書系統(PASS)建立';
 
 function initGoogleCalendar() {
   // 檢查既有的 Token 是否過期
@@ -1693,53 +1779,64 @@ async function fetchGoogleCalendarEvents() {
 
   btnRefreshGcal.textContent = '⏳';
 
+  // 逐頁讀取；任何一頁失敗就標記為不完整
+  let complete = true;
+  const fetchAllPages = async (url) => {
+    const items = [];
+    let pageToken = '';
+    do {
+      const res = await fetch(pageToken ? `${url}&pageToken=${encodeURIComponent(pageToken)}` : url, {
+        headers: { 'Authorization': `Bearer ${state.gcalToken}` }
+      });
+      if (res.status === 401) throw new Error('AUTH_EXPIRED');
+      if (!res.ok) {
+        complete = false;
+        break;
+      }
+      const data = await res.json();
+      items.push(...(data.items || []));
+      pageToken = data.nextPageToken || '';
+    } while (pageToken);
+    return items;
+  };
+
   try {
     // 1. 同步拉取 Google Calendar 活動
-    const urlEvents = `https://www.googleapis.com/calendar/v3/calendars/primary/events?timeMin=${encodeURIComponent(timeMin)}&timeMax=${encodeURIComponent(timeMax)}&singleEvents=true&orderBy=startTime`;
-    const pEvents = fetch(urlEvents, {
-      headers: { 'Authorization': `Bearer ${state.gcalToken}` }
-    }).then(async res => {
-      if (res.status === 401) throw new Error('AUTH_EXPIRED');
-      if (!res.ok) return [];
-      const data = await res.json();
-      return (data.items || []).map(item => ({
-        id: item.id,
-        summary: item.summary,
-        start: item.start,
-        htmlLink: item.htmlLink,
-        type: 'event'
-      }));
-    });
+    const urlEvents = `https://www.googleapis.com/calendar/v3/calendars/primary/events?timeMin=${encodeURIComponent(timeMin)}&timeMax=${encodeURIComponent(timeMax)}&singleEvents=true&orderBy=startTime&maxResults=2500`;
+    const pEvents = fetchAllPages(urlEvents).then(items => items.map(item => ({
+      id: item.id,
+      summary: item.summary,
+      start: item.start,
+      htmlLink: item.htmlLink,
+      fromPass: (item.description || '').includes(PASS_MARKER),
+      type: 'event'
+    })));
 
     // 2. 同步拉取 Google Tasks 工作
-    const urlTasks = `https://tasks.googleapis.com/tasks/v1/lists/@default/tasks?showCompleted=false&dueMin=${encodeURIComponent(timeMin)}&dueMax=${encodeURIComponent(timeMax)}`;
-    const pTasks = fetch(urlTasks, {
-      headers: { 'Authorization': `Bearer ${state.gcalToken}` }
-    }).then(async res => {
-      if (res.status === 401) throw new Error('AUTH_EXPIRED');
-      if (!res.ok) return [];
-      const data = await res.json();
-      return (data.items || []).map(item => ({
-        id: item.id,
-        summary: item.title,
-        start: { date: item.due ? item.due.split('T')[0] : '' },
-        htmlLink: '',
-        type: 'task'
-      }));
-    });
+    const urlTasks = `https://tasks.googleapis.com/tasks/v1/lists/@default/tasks?showCompleted=false&maxResults=100&dueMin=${encodeURIComponent(timeMin)}&dueMax=${encodeURIComponent(timeMax)}`;
+    const pTasks = fetchAllPages(urlTasks).then(items => items.map(item => ({
+      id: item.id,
+      summary: item.title,
+      start: { date: item.due ? item.due.split('T')[0] : '' },
+      htmlLink: '',
+      fromPass: (item.notes || '').includes(PASS_MARKER),
+      type: 'task'
+    })));
 
     const [events, tasks] = await Promise.all([pEvents, pTasks]);
     state.gcalEvents = [...events, ...tasks];
 
     renderCalendar();
     renderDayEvents(state.selectedDateStr);
+    return complete;
   } catch (err) {
     if (err.message === 'AUTH_EXPIRED') {
       alert('Google 授權已過期，請重新點擊「連線」登入。');
       disconnectGoogleCalendar();
-      return;
+      return false;
     }
     console.error('載入 Google 行程與工作失敗:', err);
+    return false;
   } finally {
     btnRefreshGcal.textContent = '🔄';
   }
@@ -1753,7 +1850,11 @@ async function refreshAndSyncMonthTasks() {
 
   try {
     // 1. 先完整抓取 Google 最新狀態 (Events & Tasks)
-    await fetchGoogleCalendarEvents();
+    if (!(await fetchGoogleCalendarEvents())) {
+      // 清單不完整時不補登，避免重複建立
+      if (state.gcalToken) alert('無法完整讀取 Google 資料，本次未補登。請稍後再試。');
+      return;
+    }
 
     const year = state.calYear;
     const month = state.calMonth;
@@ -1796,6 +1897,28 @@ async function refreshAndSyncMonthTasks() {
   }
 }
 
+// 把 Google ID 寫回目前的事項（雲端快照可能已換掉原本的物件）
+async function saveGcalRef(task, gcalEventId, syncType) {
+  task.gcalEventId = gcalEventId;
+  task.syncType = syncType;
+
+  const active = state.tasks.find(t => t.id === task.id);
+  const current = active || state.completedTasks.find(t => t.id === task.id);
+  if (!current) {
+    // 建立期間事項已被刪除，一併移除剛建立的 Google 項目
+    await deleteTaskFromGoogleCalendar(task);
+    return;
+  }
+
+  current.gcalEventId = gcalEventId;
+  current.syncType = syncType;
+  persistState();
+  renderDayEvents(state.selectedDateStr);
+
+  // 建立期間事項已被完成
+  if (!active) await deleteTaskFromGoogleCalendar(current);
+}
+
 // 將 Matrix 四象限單項任務同步推送到 Google：
 // 1. 若有填寫「提醒時間」：新增為 Google Calendar「活動 (Event)」，並在設定時間準時發出活動提醒通知
 // 2. 若無填寫「提醒時間」：新增為 Google Calendar「工作 (Task)」
@@ -1810,7 +1933,7 @@ async function syncTaskToGoogleCalendar(task, showNotice = true) {
     return;
   }
 
-  const btn = document.querySelector(`.btn-sync-gcal[data-task-id="${task.id}"]`);
+  const btn = document.querySelector(`.btn-sync-gcal[data-task-id="${CSS.escape(task.id)}"]`);
   if (btn) btn.textContent = '同步中...';
 
   const cleanDueDate = task.dueDate.includes('T') ? task.dueDate.split('T')[0] : task.dueDate;
@@ -1820,20 +1943,11 @@ async function syncTaskToGoogleCalendar(task, showNotice = true) {
     if (isReminderEvent) {
       // === 模式 A：有設定提醒時間 -> 建立 Google Calendar 活動 (Event) 並附帶彈窗提醒 ===
       const [h, m] = task.reminderTime.split(':').map(Number);
-      let endH = h;
-      let endM = m + 30;
-      if (endM >= 60) {
-        endH = (endH + 1) % 24;
-        endM = endM - 60;
-      }
-
-      const tzOffset = -new Date().getTimezoneOffset();
-      const diffSign = tzOffset >= 0 ? '+' : '-';
-      const padZero = (n) => String(Math.floor(Math.abs(n))).padStart(2, '0');
-      const offsetString = `${diffSign}${padZero(tzOffset / 60)}:${padZero(tzOffset % 60)}`;
-
-      const startISO = `${cleanDueDate}T${padZero(h)}:${padZero(m)}:00${offsetString}`;
-      const endISO = `${cleanDueDate}T${padZero(endH)}:${padZero(endM)}:00${offsetString}`;
+      // 以 Date 計算結束時間，跨日時日期會自動進位
+      const [year, month, day] = cleanDueDate.split('-').map(Number);
+      const start = new Date(year, month - 1, day, h, m);
+      const startISO = start.toISOString();
+      const endISO = new Date(start.getTime() + 30 * 60 * 1000).toISOString();
 
       const eventPayload = {
         summary: task.title,
@@ -1870,10 +1984,7 @@ async function syncTaskToGoogleCalendar(task, showNotice = true) {
 
       const createdEvent = await res.json();
       if (createdEvent && createdEvent.id) {
-        task.gcalEventId = createdEvent.id;
-        task.syncType = 'event';
-        persistState();
-        renderDayEvents(state.selectedDateStr);
+        await saveGcalRef(task, createdEvent.id, 'event');
       }
       if (showNotice) {
         alert(`成功同步至 Google 活動 (Event)：「${task.title}」（已設 ${task.reminderTime} 提醒）！`);
@@ -1908,10 +2019,7 @@ async function syncTaskToGoogleCalendar(task, showNotice = true) {
 
       const createdTask = await res.json();
       if (createdTask && createdTask.id) {
-        task.gcalEventId = createdTask.id;
-        task.syncType = 'task';
-        persistState();
-        renderDayEvents(state.selectedDateStr);
+        await saveGcalRef(task, createdTask.id, 'task');
       }
       if (showNotice) {
         alert(`成功同步至 Google 工作 (Tasks)：「${task.title}」！`);
@@ -1935,13 +2043,14 @@ async function deleteTaskFromGoogleCalendar(task) {
 
   let eventIdToDelete = task.gcalEventId;
 
-  // 若該物件尚未登記 gcalEventId，則從快取的 gcalEvents 尋找相符標題與日期的事件
+  // 若尚未登記 gcalEventId，只比對「由 PASS 建立」的項目，絕不依標題刪除私人行程
   if (!eventIdToDelete && state.gcalEvents && state.gcalEvents.length > 0) {
     const cleanDueDate = task.dueDate ? (task.dueDate.includes('T') ? task.dueDate.split('T')[0] : task.dueDate) : (task.originalDueDate || '');
+    const usedIds = new Set(state.tasks.map(t => t.gcalEventId).filter(Boolean));
     const matched = state.gcalEvents.find(evt => {
       const summary = (evt.summary || '').trim();
       const evtDate = evt.start?.date || (evt.start?.dateTime ? evt.start.dateTime.split('T')[0] : '');
-      return summary === task.title.trim() && evtDate === cleanDueDate;
+      return evt.fromPass && !usedIds.has(evt.id) && summary === task.title.trim() && evtDate === cleanDueDate;
     });
     if (matched) {
       eventIdToDelete = matched.id;
