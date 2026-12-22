@@ -286,6 +286,19 @@
           </div>
         </div>
 
+        <!-- 記帳專用月曆（獨立運作，不連結 Google 日曆） -->
+        <div class="acc-calendar-widget">
+          <div class="acc-calendar-header">
+            <button type="button" id="acc-prev-month" class="cal-nav-btn" title="上個月">&lt;</button>
+            <h4 id="acc-current-month-year">2026年 12月</h4>
+            <button type="button" id="acc-next-month" class="cal-nav-btn" title="下個月">&gt;</button>
+          </div>
+          <div class="calendar-weekdays">
+            <span>日</span><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span>
+          </div>
+          <div class="acc-calendar-days" id="acc-calendar-days"></div>
+        </div>
+
         <!-- 本月收支摘要卡片 -->
         <div class="acc-summary-card">
           <div class="acc-summary-item expense">
@@ -332,8 +345,11 @@
 
         <!-- 收支明細列表 -->
         <div class="acc-records-header">
-          <h4>當月明細紀錄</h4>
-          <span id="acc-records-count" class="count-badge">0 筆</span>
+          <h4 id="acc-records-title">當月明細紀錄</h4>
+          <div class="acc-records-header-actions">
+            <button type="button" id="btn-acc-show-all" class="btn-acc-show-all" style="display:none;">顯示整月</button>
+            <span id="acc-records-count" class="count-badge">0 筆</span>
+          </div>
         </div>
         <ul id="acc-records-list" class="acc-records-list"></ul>
       </section>

@@ -94,6 +94,7 @@ const state = {
     { id: 'a1', type: 'expense', amount: 120, category: '午餐', title: '排骨便當', date: getTodayDateString() }
   ],
   accMonthFilter: getCurrentMonthString(),
+  accSelectedDate: null,
   selectedTaskIds: new Set(),
   selectedRestoreIds: new Set(),
   calYear: new Date().getFullYear(),
@@ -262,6 +263,12 @@ const accCategorySelect = document.getElementById('acc-category');
 const accTitleInput = document.getElementById('acc-title');
 const accRecordsListEl = document.getElementById('acc-records-list');
 const accRecordsCountEl = document.getElementById('acc-records-count');
+const accRecordsTitleEl = document.getElementById('acc-records-title');
+const btnAccShowAll = document.getElementById('btn-acc-show-all');
+const accPrevMonthBtn = document.getElementById('acc-prev-month');
+const accNextMonthBtn = document.getElementById('acc-next-month');
+const accCurrentMonthYearEl = document.getElementById('acc-current-month-year');
+const accCalendarDaysEl = document.getElementById('acc-calendar-days');
 
 // === 初始化 ===
 document.addEventListener('DOMContentLoaded', () => {
@@ -909,9 +916,128 @@ document.querySelectorAll('input[name="acc-type"]').forEach(radio => {
 
 // 月份篩選變動
 accMonthFilter.addEventListener('change', (e) => {
+  if (!e.target.value) return;
   state.accMonthFilter = e.target.value;
+  state.accSelectedDate = null;
   renderAccounting();
 });
+
+// 記帳月曆上/下個月切換（獨立於 Google 日曆）
+function shiftAccountingMonth(delta) {
+  const [yStr, mStr] = (state.accMonthFilter || getCurrentMonthString()).split('-');
+  let year = parseInt(yStr, 10);
+  let month = parseInt(mStr, 10) - 1 + delta;
+  if (month < 0) {
+    month = 11;
+    year--;
+  } else if (month > 11) {
+    month = 0;
+    year++;
+  }
+  const newMonthStr = `${year}-${String(month + 1).padStart(2, '0')}`;
+  state.accMonthFilter = newMonthStr;
+  accMonthFilter.value = newMonthStr;
+  state.accSelectedDate = null;
+  renderAccounting();
+}
+
+if (accPrevMonthBtn) {
+  accPrevMonthBtn.addEventListener('click', () => shiftAccountingMonth(-1));
+}
+if (accNextMonthBtn) {
+  accNextMonthBtn.addEventListener('click', () => shiftAccountingMonth(1));
+}
+if (btnAccShowAll) {
+  btnAccShowAll.addEventListener('click', () => {
+    state.accSelectedDate = null;
+    renderAccounting();
+  });
+}
+
+// 格式化月曆格子內的收支總額（避免金額過長撐爆格子）
+function formatAccCalAmount(net) {
+  const abs = Math.abs(net);
+  const sign = net > 0 ? '+' : (net < 0 ? '-' : '');
+  if (abs >= 10000) {
+    const wan = (abs / 10000).toFixed(abs >= 100000 ? 0 : 1).replace(/\.0$/, '');
+    return `${sign}${wan}萬`;
+  }
+  return `${sign}${Math.round(abs).toLocaleString()}`;
+}
+
+// 渲染記帳專用月曆（只讀取 state.accountingRecords，不連 Google 日曆）
+function renderAccountingCalendar(monthRecords) {
+  if (!accCalendarDaysEl || !accCurrentMonthYearEl) return;
+
+  const [yStr, mStr] = (state.accMonthFilter || getCurrentMonthString()).split('-');
+  const year = parseInt(yStr, 10);
+  const month = parseInt(mStr, 10) - 1;
+  accCurrentMonthYearEl.textContent = `${year}年 ${month + 1}月`;
+
+  // 統計每日收入與支出
+  const dailyTotals = {};
+  monthRecords.forEach(r => {
+    if (!r.date) return;
+    if (!dailyTotals[r.date]) {
+      dailyTotals[r.date] = { income: 0, expense: 0 };
+    }
+    if (r.type === 'income') {
+      dailyTotals[r.date].income += r.amount;
+    } else {
+      dailyTotals[r.date].expense += r.amount;
+    }
+  });
+
+  accCalendarDaysEl.innerHTML = '';
+  const firstDayOfWeek = new Date(year, month, 1).getDay();
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const todayStr = getTodayDateString();
+
+  // 空白填充格
+  for (let i = 0; i < firstDayOfWeek; i++) {
+    const emptyEl = document.createElement('div');
+    emptyEl.className = 'acc-cal-day empty';
+    accCalendarDaysEl.appendChild(emptyEl);
+  }
+
+  // 當月每一天
+  for (let day = 1; day <= daysInMonth; day++) {
+    const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    const dayEl = document.createElement('div');
+    dayEl.className = 'acc-cal-day';
+    if (dateStr === todayStr) dayEl.classList.add('today');
+    if (state.accSelectedDate === dateStr) dayEl.classList.add('selected');
+
+    const numEl = document.createElement('span');
+    numEl.className = 'acc-cal-day-num';
+    numEl.textContent = day;
+    dayEl.appendChild(numEl);
+
+    const totals = dailyTotals[dateStr];
+    if (totals) {
+      const net = totals.income - totals.expense;
+      const netEl = document.createElement('span');
+      netEl.className = `acc-cal-net ${net > 0 ? 'income' : (net < 0 ? 'expense' : 'zero')}`;
+      netEl.textContent = formatAccCalAmount(net);
+      dayEl.appendChild(netEl);
+      dayEl.title = `${dateStr}\n收入: +$${totals.income.toLocaleString()}\n支出: -$${totals.expense.toLocaleString()}\n當日總計: ${net >= 0 ? '+' : '-'}$${Math.abs(net).toLocaleString()}`;
+    } else {
+      dayEl.title = `${dateStr}\n無收支紀錄`;
+    }
+
+    dayEl.addEventListener('click', () => {
+      if (state.accSelectedDate === dateStr) {
+        state.accSelectedDate = null;
+      } else {
+        state.accSelectedDate = dateStr;
+        accDateInput.value = dateStr;
+      }
+      renderAccounting();
+    });
+
+    accCalendarDaysEl.appendChild(dayEl);
+  }
+}
 
 // 新增記帳紀錄
 accForm.addEventListener('submit', (e) => {
@@ -942,6 +1068,7 @@ accForm.addEventListener('submit', (e) => {
   if (state.accMonthFilter !== recordMonth) {
     state.accMonthFilter = recordMonth;
     accMonthFilter.value = recordMonth;
+    state.accSelectedDate = null;
   }
 
   persistState();
@@ -963,16 +1090,35 @@ function renderAccounting() {
       return b.id.localeCompare(a.id);
     });
 
+  // 渲染記帳專用月曆（顯示當月每日收支淨額）
+  renderAccountingCalendar(monthRecords);
+
+  // 更新本月總支出 / 總收入 / 結餘
   let totalExpense = 0;
   let totalIncome = 0;
-
   monthRecords.forEach(r => {
     if (r.type === 'expense') {
       totalExpense += r.amount;
     } else {
       totalIncome += r.amount;
     }
+  });
 
+  // 決定明細列表要顯示整月還是特定日期
+  const displayRecords = state.accSelectedDate
+    ? monthRecords.filter(r => r.date === state.accSelectedDate)
+    : monthRecords;
+
+  if (accRecordsTitleEl) {
+    accRecordsTitleEl.textContent = state.accSelectedDate
+      ? `當日明細 (${state.accSelectedDate})`
+      : '當月明細紀錄';
+  }
+  if (btnAccShowAll) {
+    btnAccShowAll.style.display = state.accSelectedDate ? 'inline-block' : 'none';
+  }
+
+  displayRecords.forEach(r => {
     const li = document.createElement('li');
     li.className = 'acc-record-item';
     const displayTitle = r.title || r.category || (r.type === 'expense' ? '一般支出' : '一般收入');
@@ -1007,10 +1153,10 @@ function renderAccounting() {
   monthBalanceTotalEl.textContent = `${balance >= 0 ? '+' : ''}$${balance.toLocaleString()}`;
   monthBalanceTotalEl.style.color = balance >= 0 ? 'var(--primary)' : '#dc2626';
 
-  accRecordsCountEl.textContent = `${monthRecords.length} 筆`;
+  accRecordsCountEl.textContent = `${displayRecords.length} 筆`;
 
-  if (monthRecords.length === 0) {
-    accRecordsListEl.innerHTML = '<li style="color:#94a3b8; font-size:0.8rem; text-align:center; padding:12px;">本月份無記帳紀錄</li>';
+  if (displayRecords.length === 0) {
+    accRecordsListEl.innerHTML = `<li style="color:#94a3b8; font-size:0.8rem; text-align:center; padding:12px;">${state.accSelectedDate ? '當日無記帳紀錄' : '本月份無記帳紀錄'}</li>`;
   }
 }
 
